@@ -7,7 +7,7 @@
 <link rel="apple-touch-icon" href="icon.png">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800;900&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Music&family=Nunito:wght@400;600;700;800;900&display=swap" rel="stylesheet">
 <style>
 /* VOICE everyday, for a 10-year-old: bright, friendly, but tidy
    IDEA a concert stage: falling coloured note-bars land on a real 88-key keyboard
@@ -154,6 +154,7 @@ code{background:color-mix(in srgb,var(--violet) 14%,transparent);border-radius:6
         <span>Слышу: <b id="micHear">тишина</b></span>
         <span>Громкость в микрофоне <span class="meter"><i id="micLvl"></i></span></span>
         <label>Чувствительность <input type="range" id="optSens" min="0" max="1" step="0.05"></label>
+        <button class="btn small" id="micCal" title="Помолчите 1 секунду: приложение запомнит шум комнаты">Настроить на тишину</button>
       </div>
       <div class="kbd" id="homeKbd"><canvas id="homeCanvas"></canvas></div>
       <div class="hint">Нажми любую клавишу на пианино: она загорится здесь. Это проверка подключения. На компьютере: клавиши A W S E D F T G Y H U J K, Z и X меняют октаву.</div>
@@ -183,6 +184,7 @@ code{background:color-mix(in srgb,var(--violet) 14%,transparent);border-radius:6
     <div class="seg" id="segHands">
       <button data-h="R">Правая</button><button data-h="RL">Обе</button><button data-h="L">Левая</button>
     </div>
+    <div class="seg" id="segView"><button data-v="sheet">Ноты</button><button data-v="bars">Полосы</button></div>
     <div class="seg" id="segMode">
       <button data-m="learn" title="Ноты ждут, пока ты нажмёшь правильно">Учить</button><button data-m="tempo" title="Ноты идут без остановки">В темпе</button><button data-m="listen" title="Приложение играет само">Слушать</button>
     </div>
@@ -231,7 +233,7 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 let prog=store.get('pt.progress',{best:{},days:{}});
-const settings=Object.assign({vol:0.8,echo:false,names:true,speed:0.8,sens:0.5},store.get('pt.settings',{}));
+const settings=Object.assign({vol:0.8,echo:false,names:true,speed:0.8,sens:0.5,view:'sheet'},store.get('pt.settings',{}));
 let userSongs=store.get('pt.songs',[]);
 const saveSettings=()=>store.set('pt.settings',settings);
 const COL={R:'#ff6b4a',L:'#4b86ff',ok:'#1fbf6a',bad:'#ff3b5c',sun:'#ffc531',idle:'#9a86ff',stage:'#18123d'};
@@ -489,7 +491,7 @@ const mic={on:false,an:null,buf:null,mag:null,stream:null,binHz:1,st:{},app:new 
 const MIC_LO=43,MIC_HI=100,HARM=[12,19,24,28,31,34,36,38,40];
 function micMsg(state){
   const el=$('#mic');el.className='midi '+(state==='ok'?'ok':state==='off'?'':'warn');
-  const t={ok:'<b>Микрофон слушает.</b> Сыграй ноту или аккорд: клавиши ниже загорятся. Если загорается лишнее, уменьши чувствительность.',
+  const t={ok:'<b>Микрофон слушает только пианино.</b> Первую секунду помолчи: приложение запоминает шум комнаты. Если шум изменился (включили телевизор), нажми «Настроить на тишину».',
     off:'<b>Включи микрофон, и приложение услышит пианино.</b> Поставь планшет или ноутбук на пианино, рядом с нотами.',
     denied:'<b>Нет доступа к микрофону.</b> На iPad: Настройки → Safari → Микрофон → Разрешить, затем обновите страницу. На компьютере: значок слева от адреса → Микрофон → Разрешить.',
     nodev:'<b>Микрофон не найден.</b> Подключите микрофон или откройте приложение на ноутбуке со встроенным микрофоном.',
@@ -505,7 +507,7 @@ async function startMic(){
     const src=a.createMediaStreamSource(stream),an=a.createAnalyser();an.fftSize=8192;an.smoothingTimeConstant=0;src.connect(an);
     Object.assign(mic,{stream,an,buf:new Float32Array(an.frequencyBinCount),mag:new Float32Array(an.frequencyBinCount),binHz:a.sampleRate/an.fftSize,on:true,st:{}});
     for(let m=MIC_LO;m<=MIC_HI;m++)mic.st[m]={on:false,hist:[],run:0,low:0,last:0};
-    micMsg('ok');
+    mic.noise=null;micMsg('ok');micCalibrate();
   }catch(e){micMsg(e&&e.name==='NotFoundError'?'nodev':'denied')}
 }
 function stopMic(){
@@ -513,45 +515,67 @@ function stopMic(){
   for(const m in mic.st)if(mic.st[m].on)noteOff(+m,'mic');mic.st={};micMsg('off');
 }
 function toggleMic(){mic.on?stopMic():startMic()}
+function micCalibrate(){if(!mic.on)return;mic.cal=60;mic.calFrames=[];$('#micHear').textContent='тишина… настраиваюсь'}
 function micFrame(now){
   const N=mic.buf.length,mag=mic.mag,bh=mic.binHz;mic.an.getFloatFrequencyData(mic.buf);
-  const top=Math.min(N-2,Math.round(5200/bh));
+  const top=Math.min(N-3,Math.round(5200/bh));
+  if(!mic.noise){mic.noise=new Float32Array(N);mic.calib=new Float32Array(N);mic.first=true}
   for(let i=0;i<=top;i++)mag[i]=Math.pow(10,mic.buf[i]/20);
-  const lo=Math.round(70/bh),hi=Math.round(4000/bh);
-  const arr=Array.from(mag.subarray(lo,hi)).sort((x,y)=>x-y);
-  const floor=Math.max(arr[arr.length>>1],1e-7);
-  let mx=0;for(let i=lo;i<hi;i++)if(mag[i]>mx)mx=mag[i];
-  mic.level=Math.max(0,Math.min(1,20*Math.log10(mx/floor)/60));
-  // strongest local peak near a frequency (within about a quarter tone)
-  const peak=f=>{const b=f/bh;if(b>=top)return 0;const w=Math.max(1,Math.round(b*0.015));let best=0;
-    for(let i=Math.max(2,Math.floor(b)-w);i<=Math.min(top,Math.ceil(b)+w);i++){const v=mag[i];if(v>best&&v>=mag[i-1]&&v>=mag[i+1])best=v}return best};
-  const thr=30-settings.sens*18;            // dB above noise floor
-  const hard=Math.pow(10,(thr-8)/20)*floor; // a harmonic counts as present above this
-  const L={},okm={};
+  const noise=mic.noise,calib=mic.calib;
+  // calibration: remember the loudest level of each frequency while the room is quiet
+  if(mic.cal>0){if(mic.cal%2===0)mic.calFrames.push(mag.slice(0,top+1));for(let i=0;i<=top;i++){if(mic.first)noise[i]=mag[i]}mic.first=false;
+    if(--mic.cal===0){const F=mic.calFrames,med=new Float32Array(top+1);for(let i=0;i<=top;i++){const v=F.map(f=>f[i]).sort((a,b)=>a-b);med[i]=v[Math.floor(v.length*0.6)]}
+      for(let i=0;i<=top;i++){let s=0,c=0;for(let j=Math.max(0,i-2);j<=Math.min(top,i+2);j++){s+=med[j];c++}calib[i]=s/c*2;noise[i]=Math.min(noise[i],med[i])}mic.calFrames=null;
+      $('#micHear').textContent='готово, играй';}
+    return}
+  // adaptive noise floor per frequency: falls fast, rises slowly (slower while notes sound)
+  const anyOn=Object.values(mic.st).some(s=>s.on);const up=anyOn?1.0004:1.003;
+  for(let i=0;i<=top;i++){const v=mag[i];noise[i]=v<noise[i]?noise[i]*0.85+v*0.15:noise[i]*up}
+  let pk0=0;for(let i=Math.round(70/bh);i<Math.round(4000/bh);i++)if(mag[i]>pk0)pk0=mag[i];
+  const rel=Math.max(pk0*0.004,1e-7); // never trust more than ~48 dB of range: very quiet rooms, digital silence
+  const floorAt=i=>{let s=0;for(let j=i-3;j<=i+3;j++)s+=noise[Math.max(0,Math.min(top,j))];return Math.max(s/7,calib[i]||0,rel)};
+  let mx=0,mf=1e-7;const lo=Math.round(70/bh),hi=Math.round(4000/bh);for(let i=lo;i<hi;i++){const r=mag[i]/floorAt(i);if(r>mx)mx=r}
+  mic.level=Math.max(0,Math.min(1,20*Math.log10(mx+1e-9)/40));
+  // a harmonic: local spectral peak near k*f; returns ratio over noise floor and tuning error in cents
+  const harm=(f)=>{const b=f/bh;if(b>=top-1)return [0,999];const w=Math.max(1,Math.round(b*0.02));let p=-1,best=0;
+    for(let i=Math.max(2,Math.floor(b)-w);i<=Math.min(top-1,Math.ceil(b)+w);i++){const v=mag[i];if(v>best&&v>=mag[i-1]&&v>=mag[i+1]){best=v;p=i}}
+    if(p<0)return [0,999];
+    const a=mic.buf[p-1],c=mic.buf[p+1],m0=mic.buf[p];const den=a-2*m0+c;const d=den<0?0.5*(a-c)/den:0;
+    // sharpness: a tone is a narrow peak, noise is not
+    const side=(mag[Math.max(0,p-4)]+mag[Math.min(top,p+4)])/2;if(best<side*2.5)return [0,999];
+    return [best/floorAt(p),1200*Math.log2((p+d)*bh/f)]};
+  const sens=settings.sens;const thr=24-sens*14;   // dB above room noise
+  const pres=Math.pow(10,(thr-6)/20);
+  const L={},okm={},cents={};const exp=mic.expect;
   for(let m=MIC_LO;m<=MIC_HI;m++){const f=440*2**((m-69)/12);
-    const h1=peak(f),h2=peak(2*f),h3=peak(3*f),h4=peak(4*f);
-    const fund=h1>(m<48?hard*0.5:hard);
-    okm[m]=fund&&((h2>hard)+(h3>hard)>=1||(m>=72&&h1>hard*3));
-    L[m]=20*Math.log10((h1+0.7*h2+0.45*h3+0.3*h4)/(1.6*floor)+1e-9);
+    const H=[1,2,3,4].map(k=>harm(f*k));const r=H.map(h=>h[0]);
+    const isExp=exp.has(m);const P=isExp?pres*0.5:pres;
+    const fund=r[0]>(m<48?P*0.5:P);const upper=(r[1]>P)+(r[2]>P);
+    // tuning check on the first clear harmonic above 180 Hz: a piano is in tune, voices and noises are not
+    let tuned=false;cents[m]=999;for(let k=0;k<4;k++){if(r[k]>P&&f*(k+1)>180){cents[m]=H[k][1];tuned=Math.abs(H[k][1])<(isExp?40:28);break}}
+    okm[m]=tuned&&(fund&&upper>=1||isExp&&upper>=2||m>=76&&fund&&r[0]>P*4);
+    L[m]=20*Math.log10((r[0]+0.7*r[1]+0.45*r[2]+0.3*r[3])/2.45+1e-9);
   }
-  const acc=[];const exp=mic.expect;
+  const acc=[];
   for(let m=MIC_LO;m<=MIC_HI;m++){
-    const s=mic.st[m];if(!s)continue;
-    let need=thr+(exp.size?(exp.has(m)?-5:4):0);
-    // a strong lower note explains this one as its overtone
-    if(acc.some(k=>HARM.includes(m-k)&&L[k]>=L[m]-6)||HARM.some(d=>mic.st[m-d]&&mic.st[m-d].on&&L[m-d]>=L[m]-3))need+=40;
-    // the app's own sound coming back through the speakers
+    const s=mic.st[m];if(!s)continue;const isExp=exp.has(m);
+    let need=thr+(exp.size?(isExp?-6:10):0);
+    if(HARM.some(d=>okm[m-d]&&L[m-d]>=L[m]-6&&L[m-d]>thr-6)||HARM.some(d=>mic.st[m-d]&&mic.st[m-d].on&&L[m-d]>=L[m]-3))need+=40;
     const ta=mic.app.get(m);if(ta&&now-ta<1500)need+=16;
     for(const d of HARM){const tb=mic.app.get(m-d);if(tb&&now-tb<1500){need+=8;break}}
     const det=okm[m]&&L[m]>need;
     if(det)acc.push(m);
     const minR=s.hist.length?Math.min(...s.hist):-99;
     s.hist.push(L[m]);if(s.hist.length>9)s.hist.shift();
+    s.ch=s.ch||[];s.ch.push(cents[m]);if(s.ch.length>8)s.ch.shift();
+    // a held piano string keeps its pitch; a voice or a siren slides and wobbles
+    const win=isExp?3:7;const cs=s.ch.slice(-win);const steady=cs.length>=win&&Math.max(...cs)-Math.min(...cs)<(isExp?14:9);
     if(!s.on){
-      s.run=det&&(L[m]-minR>5||s.run>0)?s.run+1:0;
-      if(s.run>=(exp.size&&!exp.has(m)?10:4)){s.on=true;s.run=0;s.low=0;s.last=now;noteOn(m,0.7,'mic')}
+      // piano notes start with a strike: the level must jump up, not creep in
+      s.run=det&&(L[m]-minR>(isExp?5:9)||s.run>0)?s.run+1:0;
+      if(s.run>=(exp.size&&!isExp?10:isExp?3:7)&&steady){s.on=true;s.run=0;s.low=0;s.last=now;noteOn(m,0.7,'mic')}
     }else{
-      if(det&&L[m]-minR>7&&now-s.last>180){noteOff(m,'mic');s.last=now;noteOn(m,0.7,'mic')}
+      if(det&&L[m]-minR>8&&now-s.last>180){noteOff(m,'mic');s.last=now;noteOn(m,0.7,'mic')}
       s.low=(!okm[m]||L[m]<need-8)?s.low+1:0;
       if(s.low>=3){s.on=false;noteOff(m,'mic')}
     }
@@ -562,7 +586,7 @@ function micFrame(now){
     $('#micLvl').style.width=Math.round(mic.level*100)+'%';
     $('#micToggle').textContent=on.length?'Слышу: '+on.map(m=>RUN[m%12]).join('+'):'Микрофон';}
 }
-$('#micBtn').onclick=toggleMic;$('#readyMic').onclick=()=>{if(!mic.on)startMic()};$('#micToggle').onclick=toggleMic;
+$('#micCal').onclick=micCalibrate;$('#micBtn').onclick=toggleMic;$('#readyMic').onclick=()=>{if(!mic.on)startMic()};$('#micToggle').onclick=toggleMic;
 $('#optSens').value=settings.sens;$('#optSens').oninput=e=>{settings.sens=+e.target.value;saveSettings()};
 
 /* ---------- Web MIDI ---------- */
@@ -657,7 +681,7 @@ function reset(){
   const map=new Map();g.played.forEach(n=>{const k=n.t.toFixed(3);if(!map.has(k))map.set(k,{t:n.t,notes:[],need:new Set(),got:new Set(),err:0});const gr=map.get(k);gr.notes.push(n);gr.need.add(n.m)});
   g.groups=[...map.values()].sort((a,b)=>a.t-b.t);
   g.gi=0;g.ai=0;g.pi=0;g.wrong=0;g.hits=0;g.waiting=false;
-  g.end=Math.max(...ns.map(n=>n.t+n.d));
+  g.end=Math.max(...ns.map(n=>n.t+n.d));g.sheet=null;
   const lead=Math.max(2,Math.ceil(g.bpb));g.pos=-lead;g.lastBeat=-lead-1;
   syncBar();
   $('#result').hidden=true;$('#ready').hidden=false;
@@ -668,6 +692,7 @@ function reset(){
 function syncBar(){
   document.querySelectorAll('#segHands button').forEach(b=>b.classList.toggle('on',b.dataset.h===game.hands));
   document.querySelectorAll('#segMode button').forEach(b=>b.classList.toggle('on',b.dataset.m===game.mode));
+  document.querySelectorAll('#segView button').forEach(b=>b.classList.toggle('on',b.dataset.v===settings.view));
   $('#go').textContent=game.playing?'❚❚ Пауза':'▶ Играть';
   $('#speed').value=settings.speed;$('#speedOut').textContent=Math.round(settings.speed*100)+'%';
 }
@@ -675,6 +700,7 @@ function togglePlay(){if(!$('#result').hidden)return;audio();game.playing=!game.
 $('#go').onclick=togglePlay;$('#readyGo').onclick=togglePlay;
 $('#restart').onclick=()=>{reset()};
 $('#segHands').onclick=e=>{const b=e.target.closest('button');if(!b||b.disabled)return;game.hands=b.dataset.h;reset()};
+$('#segView').onclick=e=>{const b=e.target.closest('button');if(!b)return;settings.view=b.dataset.v;saveSettings();syncBar()};
 $('#segMode').onclick=e=>{const b=e.target.closest('button');if(!b)return;game.mode=b.dataset.m;reset()};
 $('#speed').oninput=e=>{settings.speed=+e.target.value;$('#speedOut').textContent=Math.round(settings.speed*100)+'%';saveSettings()};
 $('#optNames').checked=settings.names;$('#optNames').onchange=e=>{settings.names=e.target.checked;saveSettings()};
@@ -724,8 +750,100 @@ function micExpect(){
   if(g.mode==='learn'){const gr=g.groups[g.gi];if(gr)gr.need.forEach(m=>{if(!gr.got.has(m))s.add(m)});return s}
   const win=0.5*g.bpm*settings.speed/60;for(let i=Math.max(0,g.pi-4);i<g.played.length;i++){const n=g.played[i];if(n.t>g.pos+win)break;if(Math.abs(n.t-g.pos)<=win)s.add(n.m)}return s;
 }
+/* ---------- sheet music (grand staff) ---------- */
+const NAT=[0,2,4,5,7,9,11];// C D E F G A B
+const SHARPS=[3,0,4,1,5,2,6],FLATS=[6,2,5,1,4,0,3];// letter indexes in key-signature order
+function keySig(k){const a=[0,0,0,0,0,0,0];if(k>0)SHARPS.slice(0,k).forEach(l=>a[l]=1);if(k<0)FLATS.slice(0,-k).forEach(l=>a[l]=-1);return a}
+function bestKey(notes){const hist=new Array(12).fill(0);notes.forEach(n=>hist[n.m%12]+=n.d);let best=0,bs=1e9;
+  for(let k=-5;k<=5;k++){const sig=keySig(k);const pcs=NAT.map((p,i)=>(p+sig[i]+12)%12);let out=0;hist.forEach((v,pc)=>{if(!pcs.includes(pc))out+=v});const sc=out+Math.abs(k)*0.01;if(sc<bs){bs=sc;best=k}}return best}
+function spell(m,k){const sig=keySig(k);const pc=m%12;let oct=Math.floor(m/12)-1;
+  for(let l=0;l<7;l++)if((NAT[l]+sig[l]+12)%12===pc){let o=oct;if(NAT[l]+sig[l]<0)o++;if(NAT[l]+sig[l]>11)o--;return {l,o,alt:sig[l]}}
+  let l=NAT.indexOf(pc);if(l>=0)return {l,o:oct,alt:0};
+  if(k>=0){l=NAT.indexOf(pc-1);return {l,o:oct,alt:1}}
+  l=NAT.indexOf((pc+1)%12);return {l,o:oct,alt:-1};
+}
+const QD=[0.25,0.375,0.5,0.75,1,1.5,2,3,4];
+const qdur=d=>QD.reduce((a,b)=>Math.abs(Math.log(b/d))<Math.abs(Math.log(a/d))?b:a);
+function buildSheet(g){
+  const k=bestKey(g.all);g.key=k;const sig=keySig(k);const map=new Map();let bar=-1,state={};
+  for(const n of g.all){const b=Math.floor(n.t/g.bpb+1e-6);if(b!==bar){bar=b;state={}}
+    const sp=spell(n.m,k);const key=n.h+sp.l+'_'+sp.o;const cur=key in state?state[key]:sig[sp.l];
+    n.diat=sp.o*7+sp.l;n.acc=sp.alt!==cur?sp.alt:null;state[key]=sp.alt;
+    const gk=n.h+n.t.toFixed(3);if(!map.has(gk))map.set(gk,{t:n.t,h:n.h,notes:[]});map.get(gk).notes.push(n)}
+  g.sheet=[...map.values()].sort((a,b)=>a.t-b.t);
+  const gaps=[];for(const h of ['R','L']){const a=g.sheet.filter(x=>x.h===h);for(let i=1;i<a.length;i++)gaps.push(a[i].t-a[i-1].t)}gaps.sort((a,b)=>a-b);g.minGap=Math.max(0.25,gaps.length?gaps[Math.floor(gaps.length*0.1)]:0.5);
+  g.sheet.forEach(s=>{s.notes.sort((a,b)=>a.diat-b.diat);s.dur=qdur(Math.min(...s.notes.map(n=>n.d)))});
+}
+const MUSIC='"Noto Music","Apple Symbols","Segoe UI Symbol",serif';
+function drawSheet(){
+  const b=playBoard,c=b.ctx,W=b.W,H=b.H,g=game;if(!g.sheet)buildSheet(g);
+  const top=H-b.kh;
+  c.fillStyle='#fffdf7';c.fillRect(0,0,W,top);
+  const sp=Math.max(8,Math.min(19,(top-30)/22));
+  const trebTop=Math.max(20,(top-17*sp)/2)+3.5*sp; // y of top line F5
+  const trebBot=trebTop+4*sp,bassTop=trebBot+4*sp,bassBot=bassTop+4*sp;
+  const x0=Math.max(150,W*0.24),ppb=Math.max(sp*6.5,sp*3.1/(g.minGap||0.5));
+  const ink='#1d1640',soft='#b9b2d6';
+  // staff lines
+  c.strokeStyle=ink;c.lineWidth=1;
+  for(const y0 of [trebTop,bassTop])for(let i=0;i<5;i++){c.beginPath();c.moveTo(8,y0+i*sp);c.lineTo(W-8,y0+i*sp);c.stroke()}
+  c.lineWidth=2;c.beginPath();c.moveTo(8,trebTop);c.lineTo(8,bassBot);c.stroke();
+  // clefs and key signature on a paper panel that stays put
+  c.fillStyle=ink;c.textAlign='left';
+  c.font=`${sp*6.4}px ${MUSIC}`;c.fillText('\u{1D11E}',12,trebTop+5.1*sp);
+  c.font=`${sp*3.3}px ${MUSIC}`;c.fillText('\u{1D122}',14,bassTop+2.6*sp);
+  const sig=keySig(g.key||0),ks=Math.abs(g.key||0);const order=(g.key||0)>0?SHARPS:FLATS;
+  const sharpPos=[38,35,39,36,33,37,34],flatPos=[34,37,33,36,32,35,31]; // treble diatonic positions
+  c.font=`${sp*2.2}px ${MUSIC}`;
+  for(let i=0;i<ks;i++){const tp=((g.key>0)?sharpPos:flatPos)[i];const glyph=g.key>0?'♯':'♭';
+    const xx=12+sp*4.6+i*sp*1.1;c.fillText(glyph,xx,trebBot-(tp-30)*sp/2+sp*0.7);c.fillText(glyph,xx,bassBot-(tp-14-18)*sp/2+sp*0.7)}
+  const clipX=12+sp*4.6+ks*sp*1.1+sp;
+  c.save();c.beginPath();c.rect(clipX,0,W-clipX,top);c.clip();
+  // bar lines
+  const tL=g.pos-(x0-clipX)/ppb,tR=g.pos+(W-x0)/ppb;
+  c.lineWidth=1.2;c.strokeStyle=ink;c.fillStyle=soft;c.font='700 12px Nunito,sans-serif';
+  for(let k=Math.ceil(Math.max(0,tL)/g.bpb);k*g.bpb<tR;k++){const x=x0+(k*g.bpb-g.pos)*ppb-sp*0.9;
+    c.beginPath();c.moveTo(x,trebTop);c.lineTo(x,bassBot);c.stroke();c.fillText(String(k+1),x+3,bassBot+sp*4.6)}
+  // play line
+  c.fillStyle='rgba(255,197,49,.28)';c.fillRect(x0-sp*1.2,trebTop-3*sp,sp*2.4,bassBot-trebTop+6*sp);
+  c.fillStyle='#ffc531';c.fillRect(x0-1.5,trebTop-3*sp,3,bassBot-trebTop+6*sp);
+  const cur=g.mode==='learn'?g.groups[g.gi]:null;
+  const yOf=(n)=>n.h==='L'?bassBot-(n.diat-(2*7+4))*sp/2:trebBot-(n.diat-(4*7+2))*sp/2; // G2 / E4 bottom lines
+  for(const s of g.sheet){
+    if(s.t>tR+1)break;if(s.t<tL-4)continue;
+    const x=x0+(s.t-g.pos)*ppb;const staffTop=s.h==='L'?bassTop:trebTop,staffBot=staffTop+4*sp;
+    const mid=staffTop+2*sp;const ys=s.notes.map(yOf);
+    const up=(ys.reduce((a,b)=>a+b,0)/ys.length)>mid;
+    const hollow=s.dur>=2,whole=s.dur>=4,dotted=[0.375,0.75,1.5,3].includes(s.dur);
+    s.notes.forEach((n,i)=>{const y=ys[i];
+      let col=n.play?ink:'#8f88b3';if(n.hit)col='#14a85a';else if(n.miss)col='#e0244a';
+      const isCur=cur&&n.play&&cur.notes.includes(n)&&!n.hit;
+      // ledger lines
+      c.strokeStyle=ink;c.lineWidth=1.2;
+      for(let ly=staffTop-sp;ly>=y-0.1;ly-=sp){c.beginPath();c.moveTo(x-sp*1.05,ly);c.lineTo(x+sp*1.05,ly);c.stroke()}
+      for(let ly=staffBot+sp;ly<=y+0.1;ly+=sp){c.beginPath();c.moveTo(x-sp*1.05,ly);c.lineTo(x+sp*1.05,ly);c.stroke()}
+      if(isCur){c.fillStyle='rgba(255,197,49,.85)';c.beginPath();c.arc(x,y,sp*1.15,0,7);c.fill()}
+      const dx=(i>0&&Math.abs(ys[i-1]-y)<sp*0.6)?(up?sp*1.2:-sp*1.2):0;
+      c.save();c.translate(x+dx,y);c.rotate(-0.35);c.beginPath();c.ellipse(0,0,sp*0.66,sp*0.46,0,0,7);
+      if(hollow){c.strokeStyle=col;c.lineWidth=sp*0.2;c.stroke()}else{c.fillStyle=col;c.fill()}c.restore();
+      if(dotted){c.fillStyle=col;c.beginPath();c.arc(x+dx+sp*1.1,y-((Math.round((staffBot-y)/(sp/2))%2===0)?sp/2:0),sp*0.16,0,7);c.fill()}
+      if(n.acc!==null&&n.acc!==undefined){c.fillStyle=col;c.font=`${sp*1.9}px ${MUSIC}`;c.textAlign='right';c.fillText(n.acc===1?'♯':n.acc===-1?'♭':'♮',x-sp*0.85,y+sp*0.55)}
+      if(settings.names){c.fillStyle=col;c.font=`800 ${Math.max(10,sp*0.85)}px Nunito,sans-serif`;c.textAlign='center';
+        if(i===0){const hy=Math.min(...ys),ly=Math.max(...ys);const ny=s.h==='R'?Math.min(trebTop-sp*0.9,hy-sp*1.5):Math.max(bassBot+sp*1.9,ly+sp*1.9);
+          s.notes.slice().reverse().forEach((q,j)=>c.fillText(RUN[q.m%12],x,s.h==='R'?ny-j*sp*1.05:ny+j*sp*1.05))}}
+    });
+    if(!whole){const lo=Math.max(...ys),hi=Math.min(...ys);const col=s.notes.every(n=>n.hit)?'#14a85a':s.notes[0].play?ink:'#8f88b3';
+      c.strokeStyle=col;c.lineWidth=Math.max(1.2,sp*0.12);const sx=up?x+sp*0.6:x-sp*0.6;const y1=up?lo:hi,y2=up?hi-sp*3.4:lo+sp*3.4;
+      c.beginPath();c.moveTo(sx,y1);c.lineTo(sx,y2);c.stroke();
+      const flags=s.dur<=0.375?2:s.dur<=0.75?1:0;
+      for(let f=0;f<flags;f++){const fy=y2+(up?1:-1)*f*sp*0.8;c.beginPath();c.moveTo(sx,fy);c.quadraticCurveTo(sx+sp*1.2,fy+(up?1:-1)*sp*1.2,sx+sp*0.9,fy+(up?1:-1)*sp*2.4);c.stroke()}}
+  }
+  c.restore();
+}
 function drawPlay(){
   const b=playBoard,c=b.ctx,W=b.W,H=b.H;if(!W)return;
+  const wantKh=settings.view==='sheet'?Math.round(Math.min(110,Math.max(60,H*0.15))):Math.round(Math.min(170,Math.max(86,H*0.22)));if(b.kh!==wantKh)b.kh=wantKh;
+  if(settings.view==='sheet'){drawSheet();drawKeysAndHud();return}
   const g=game,top=H-b.kh,bps=g.bpm*settings.speed/60;
   const look=Math.max(3,2.8*bps);const ppb=top/look;
   c.fillStyle=COL.stage;c.fillRect(0,0,W,H);
@@ -745,13 +863,17 @@ function drawPlay(){
     c.globalAlpha=1;
   }
   const grad=c.createLinearGradient(0,top-26,0,top);grad.addColorStop(0,'rgba(255,107,74,0)');grad.addColorStop(1,'rgba(255,107,74,.35)');c.fillStyle=grad;c.fillRect(0,top-26,W,26);
+  drawKeysAndHud();
+}
+function drawKeysAndHud(){
+  const b=playBoard,c=b.ctx,W=b.W,g=game,cur=g.mode==='learn'?g.groups[g.gi]:null;
   const need=new Set();if(cur&&(g.waiting||g.pos>=cur.t-0.75))cur.need.forEach(m=>{if(!cur.got.has(m))need.add(m)});
   const sounding=new Map();autoVoices.forEach(x=>sounding.set(x.n.m,COL[x.n.h]));
   if(g.mode==='tempo')for(let i=Math.max(0,g.pi-4);i<g.played.length;i++){const n=g.played[i];if(n.t>g.pos)break;if(n.t+n.d>g.pos&&!sounding.has(n.m))sounding.set(n.m,COL[n.h]+'88')}
   b.draw(m=>held.has(m)?held.get(m).c:need.has(m)?COL.sun:sounding.get(m)||null);
   c.fillStyle='rgba(255,255,255,.15)';c.fillRect(0,0,W,4);c.fillStyle=COL.sun;c.fillRect(0,0,W*Math.max(0,Math.min(1,g.pos/g.end)),4);
   if(g.playing&&g.waiting&&need.size){const txt='Нажми: '+[...need].sort((a,b)=>a-b).map(m=>RUN[m%12]).join(' + ');c.font='800 18px Nunito,sans-serif';const tw=c.measureText(txt).width;c.fillStyle='rgba(255,197,49,.95)';c.beginPath();c.roundRect?c.roundRect(W/2-tw/2-14,14,tw+28,34,17):c.rect(W/2-tw/2-14,14,tw+28,34);c.fill();c.fillStyle='#2a1d00';c.textAlign='center';c.fillText(txt,W/2,37)}
-  if(g.mode!=='listen'&&g.started){c.font='800 15px Nunito,sans-serif';c.textAlign='right';c.fillStyle='#fff';
+  if(g.mode!=='listen'&&g.started){c.font='800 15px Nunito,sans-serif';c.textAlign='right';c.fillStyle=settings.view==='sheet'?'#1d1640':'#fff';
     const done=g.mode==='learn'?`${g.gi} / ${g.groups.length}`:`${g.hits} / ${g.played.length}`;c.fillText(done+'   ошибок: '+g.wrong,W-12,30)}
 }
 addEventListener('visibilitychange',()=>{if(document.hidden&&game.playing)togglePlay()});
