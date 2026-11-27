@@ -3,7 +3,7 @@
 Веб-приложение для обучения игре на пианино: падающие ноты, подсказки, звёзды.
 Слушает настоящее пианино через микрофон (ноты и аккорды) или подключается по MIDI (Chrome).
 
-Открыть: https://rakhatbekovichh.github.io/piano-/
+Открыть: https://rakhatbekovichh.github.io/Piano-/
 
 Полные пьесы взяты из [Mutopia Project](https://www.mutopiaproject.org): ноты в общественном достоянии
 или под лицензиями Creative Commons BY-SA (наборщики перечислены в приложении, раздел «Откуда ноты»).
