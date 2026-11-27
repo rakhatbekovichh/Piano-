@@ -173,7 +173,7 @@ code{background:color-mix(in srgb,var(--violet) 14%,transparent);border-radius:6
       <div><h3>Планшет iPad</h3><p>Откройте сайт в Safari и нажмите «Поделиться» → «На экран Домой»: появится значок, как у приложения. Выключите беззвучный режим, иначе не будет слышно подсказок. Поставьте iPad на пюпитр пианино.</p></div>
       <div><h3>Как заниматься</h3><p>Сначала «Слушать», потом «Учить» каждой рукой отдельно на медленном темпе, потом двумя руками. Режим «В темпе» для финальной проверки. 15 минут в день лучше, чем час раз в неделю.</p></div>
     </div>
-    <details style="margin-top:18px"><summary>Откуда ноты</summary><div class="credits" id="credits"></div></details>
+    <details style="margin-top:18px"><summary>Откуда ноты · версия 5</summary><div class="credits" id="credits"></div></details>
   </section>
 </div>
 
@@ -190,6 +190,7 @@ code{background:color-mix(in srgb,var(--violet) 14%,transparent);border-radius:6
     </div>
     <label class="ctl">Темп <input type="range" id="speed" min="0.4" max="1.2" step="0.05"><output id="speedOut"></output></label>
     <label class="ctl"><input type="checkbox" id="optNames"> Названия нот</label>
+    <label class="ctl"><input type="checkbox" id="optKbd"> Клавиатура</label>
     <button class="ib" id="micToggle" title="Узнавать ноты через микрофон">Микрофон</button>
     <button class="ib" id="restart" aria-label="Сначала">↺</button>
     <button class="ib go" id="go">▶ Играть</button>
@@ -226,14 +227,14 @@ code{background:color-mix(in srgb,var(--violet) 14%,transparent);border-radius:6
   </form>
 </div>
 
-<script src="songs.js"></script>
+<script src="songs.js?v=5"></script>
 <script>
 {
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 let prog=store.get('pt.progress',{best:{},days:{}});
-const settings=Object.assign({vol:0.8,echo:false,names:true,speed:0.8,sens:0.5,view:'sheet'},store.get('pt.settings',{}));
+const settings=Object.assign({vol:0.8,echo:false,names:true,speed:0.8,sens:0.5,view:'sheet',kbd:false},store.get('pt.settings',{}));
 let userSongs=store.get('pt.songs',[]);
 const saveSettings=()=>store.set('pt.settings',settings);
 const COL={R:'#ff6b4a',L:'#4b86ff',ok:'#1fbf6a',bad:'#ff3b5c',sun:'#ffc531',idle:'#9a86ff',stage:'#18123d'};
@@ -703,6 +704,7 @@ $('#segHands').onclick=e=>{const b=e.target.closest('button');if(!b||b.disabled)
 $('#segView').onclick=e=>{const b=e.target.closest('button');if(!b)return;settings.view=b.dataset.v;saveSettings();syncBar()};
 $('#segMode').onclick=e=>{const b=e.target.closest('button');if(!b)return;game.mode=b.dataset.m;reset()};
 $('#speed').oninput=e=>{settings.speed=+e.target.value;$('#speedOut').textContent=Math.round(settings.speed*100)+'%';saveSettings()};
+$('#optKbd').checked=!!settings.kbd;$('#optKbd').onchange=e=>{settings.kbd=e.target.checked;saveSettings()};
 $('#optNames').checked=settings.names;$('#optNames').onchange=e=>{settings.names=e.target.checked;saveSettings()};
 function goHome(){game.playing=false;autoStopAll();$('#play').hidden=true;$('#home').hidden=false;renderHome();homeBoard.resize()}
 $('#back').onclick=goHome;$('#resList').onclick=goHome;$('#resAgain').onclick=()=>reset();
@@ -768,7 +770,7 @@ function buildSheet(g){
   const k=bestKey(g.all);g.key=k;const sig=keySig(k);const map=new Map();let bar=-1,state={};
   for(const n of g.all){const b=Math.floor(n.t/g.bpb+1e-6);if(b!==bar){bar=b;state={}}
     const sp=spell(n.m,k);const key=n.h+sp.l+'_'+sp.o;const cur=key in state?state[key]:sig[sp.l];
-    n.diat=sp.o*7+sp.l;n.acc=sp.alt!==cur?sp.alt:null;state[key]=sp.alt;
+    n.diat=sp.o*7+sp.l;n.nm=['до','ре','ми','фа','соль','ля','си'][sp.l]+(sp.alt===1?'♯':sp.alt===-1?'♭':'');n.acc=sp.alt!==cur?sp.alt:null;state[key]=sp.alt;
     const gk=n.h+n.t.toFixed(3);if(!map.has(gk))map.set(gk,{t:n.t,h:n.h,notes:[]});map.get(gk).notes.push(n)}
   g.sheet=[...map.values()].sort((a,b)=>a.t-b.t);
   const gaps=[];for(const h of ['R','L']){const a=g.sheet.filter(x=>x.h===h);for(let i=1;i<a.length;i++)gaps.push(a[i].t-a[i-1].t)}gaps.sort((a,b)=>a-b);g.minGap=Math.max(0.25,gaps.length?gaps[Math.floor(gaps.length*0.1)]:0.5);
@@ -830,7 +832,7 @@ function drawSheet(){
       if(n.acc!==null&&n.acc!==undefined){c.fillStyle=col;c.font=`${sp*1.9}px ${MUSIC}`;c.textAlign='right';c.fillText(n.acc===1?'♯':n.acc===-1?'♭':'♮',x-sp*0.85,y+sp*0.55)}
       if(settings.names){c.fillStyle=col;c.font=`800 ${Math.max(10,sp*0.85)}px Nunito,sans-serif`;c.textAlign='center';
         if(i===0){const hy=Math.min(...ys),ly=Math.max(...ys);const ny=s.h==='R'?Math.min(trebTop-sp*0.9,hy-sp*1.5):Math.max(bassBot+sp*1.9,ly+sp*1.9);
-          s.notes.slice().reverse().forEach((q,j)=>c.fillText(RUN[q.m%12],x,s.h==='R'?ny-j*sp*1.05:ny+j*sp*1.05))}}
+          s.notes.slice().reverse().forEach((q,j)=>c.fillText(q.nm||RUN[q.m%12],x,s.h==='R'?ny-j*sp*1.05:ny+j*sp*1.05))}}
     });
     if(!whole){const lo=Math.max(...ys),hi=Math.min(...ys);const col=s.notes.every(n=>n.hit)?'#14a85a':s.notes[0].play?ink:'#8f88b3';
       c.strokeStyle=col;c.lineWidth=Math.max(1.2,sp*0.12);const sx=up?x+sp*0.6:x-sp*0.6;const y1=up?lo:hi,y2=up?hi-sp*3.4:lo+sp*3.4;
@@ -842,7 +844,7 @@ function drawSheet(){
 }
 function drawPlay(){
   const b=playBoard,c=b.ctx,W=b.W,H=b.H;if(!W)return;
-  const wantKh=settings.view==='sheet'?Math.round(Math.min(110,Math.max(60,H*0.15))):Math.round(Math.min(170,Math.max(86,H*0.22)));if(b.kh!==wantKh)b.kh=wantKh;
+  const wantKh=settings.view==='sheet'?(settings.kbd?Math.round(Math.min(110,Math.max(60,H*0.15))):0):Math.round(Math.min(170,Math.max(86,H*0.22)));if(b.kh!==wantKh)b.kh=wantKh;
   if(settings.view==='sheet'){drawSheet();drawKeysAndHud();return}
   const g=game,top=H-b.kh,bps=g.bpm*settings.speed/60;
   const look=Math.max(3,2.8*bps);const ppb=top/look;
@@ -870,7 +872,7 @@ function drawKeysAndHud(){
   const need=new Set();if(cur&&(g.waiting||g.pos>=cur.t-0.75))cur.need.forEach(m=>{if(!cur.got.has(m))need.add(m)});
   const sounding=new Map();autoVoices.forEach(x=>sounding.set(x.n.m,COL[x.n.h]));
   if(g.mode==='tempo')for(let i=Math.max(0,g.pi-4);i<g.played.length;i++){const n=g.played[i];if(n.t>g.pos)break;if(n.t+n.d>g.pos&&!sounding.has(n.m))sounding.set(n.m,COL[n.h]+'88')}
-  b.draw(m=>held.has(m)?held.get(m).c:need.has(m)?COL.sun:sounding.get(m)||null);
+  if(b.kh>0)b.draw(m=>held.has(m)?held.get(m).c:need.has(m)?COL.sun:sounding.get(m)||null);
   c.fillStyle='rgba(255,255,255,.15)';c.fillRect(0,0,W,4);c.fillStyle=COL.sun;c.fillRect(0,0,W*Math.max(0,Math.min(1,g.pos/g.end)),4);
   if(g.playing&&g.waiting&&need.size){const txt='Нажми: '+[...need].sort((a,b)=>a-b).map(m=>RUN[m%12]).join(' + ');c.font='800 18px Nunito,sans-serif';const tw=c.measureText(txt).width;c.fillStyle='rgba(255,197,49,.95)';c.beginPath();c.roundRect?c.roundRect(W/2-tw/2-14,14,tw+28,34,17):c.rect(W/2-tw/2-14,14,tw+28,34);c.fill();c.fillStyle='#2a1d00';c.textAlign='center';c.fillText(txt,W/2,37)}
   if(g.mode!=='listen'&&g.started){c.font='800 15px Nunito,sans-serif';c.textAlign='right';c.fillStyle=settings.view==='sheet'?'#1d1640':'#fff';
