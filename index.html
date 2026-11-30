@@ -173,7 +173,7 @@ code{background:color-mix(in srgb,var(--violet) 14%,transparent);border-radius:6
       <div><h3>Планшет iPad</h3><p>Откройте сайт в Safari и нажмите «Поделиться» → «На экран Домой»: появится значок, как у приложения. Выключите беззвучный режим, иначе не будет слышно подсказок. Поставьте iPad на пюпитр пианино.</p></div>
       <div><h3>Как заниматься</h3><p>Сначала «Слушать», потом «Учить» каждой рукой отдельно на медленном темпе, потом двумя руками. Режим «В темпе» для финальной проверки. 15 минут в день лучше, чем час раз в неделю.</p></div>
     </div>
-    <details style="margin-top:18px"><summary>Откуда ноты · версия 5</summary><div class="credits" id="credits"></div></details>
+    <details style="margin-top:18px"><summary>Откуда ноты · версия 6</summary><div class="credits" id="credits"></div></details>
   </section>
 </div>
 
@@ -214,8 +214,8 @@ code{background:color-mix(in srgb,var(--violet) 14%,transparent);border-radius:6
     <label style="margin-top:10px">Что задали (необязательно)<input id="fDue" placeholder="Например: к пятнице правую руку наизусть"></label>
     <div class="seg tabs" id="fTabs"><button type="button" data-t="file" class="on">Файл MIDI / MusicXML</button><button type="button" data-t="text">Ноты текстом</button></div>
     <div id="tabFile">
-      <input type="file" id="fFile" accept=".mid,.midi,.xml,.musicxml,audio/midi">
-      <p class="note">MIDI: первая дорожка станет правой рукой, вторая левой (если дорожка одна, делим по ноте до первой октавы). MusicXML: верхний нотоносец правая рука, нижний левая. Сжатый .mxl сохраните в MuseScore как несжатый .musicxml.</p>
+      <input type="file" id="fFile">
+      <p class="note">MIDI: первая дорожка станет правой рукой, вторая левой (если дорожка одна, делим по ноте до первой октавы). MusicXML: верхний нотоносец правая рука, нижний левая. Подходят файлы, скачанные с MuseScore: MIDI, MusicXML и сжатый .mxl.</p>
     </div>
     <div id="tabText" hidden>
       <textarea id="fText" spellcheck="false">П: E4/1 D4 C4 D4 | E4 E4 E4/2 | D4/1 D4 D4/2 | E4/1 G4 G4/2
@@ -227,7 +227,7 @@ code{background:color-mix(in srgb,var(--violet) 14%,transparent);border-radius:6
   </form>
 </div>
 
-<script src="songs.js?v=5"></script>
+<script src="songs.js?v=6"></script>
 <script>
 {
 const $=s=>document.querySelector(s);
@@ -351,6 +351,22 @@ function tidy(notes,bpb){
   const mn=Math.min(...notes.map(n=>n.t));const shift=Math.floor(mn/(bpb||4))*(bpb||4);
   notes.forEach(n=>n.t-=shift);
   return notes.sort((a,b)=>a.t-b.t||a.m-b.m);
+}
+
+/* ---------- .mxl (zipped MusicXML) ---------- */
+async function unzipMxl(buf){
+  const d=new DataView(buf);let e=-1;for(let i=buf.byteLength-22;i>=Math.max(0,buf.byteLength-66000);i--)if(d.getUint32(i,true)===0x06054b50){e=i;break}
+  if(e<0)throw new Error('Не получилось открыть сжатый файл');
+  const n=d.getUint16(e+10,true);let p=d.getUint32(e+16,true);const files={};
+  for(let k=0;k<n;k++){if(d.getUint32(p,true)!==0x02014b50)break;const meth=d.getUint16(p+10,true),cs=d.getUint32(p+20,true),nl=d.getUint16(p+28,true),xl=d.getUint16(p+30,true),cl=d.getUint16(p+32,true),off=d.getUint32(p+42,true);
+    const name=new TextDecoder().decode(new Uint8Array(buf,p+46,nl));files[name]={meth,cs,off};p+=46+nl+xl+cl}
+  const read=async name=>{const f=files[name];if(!f)return null;const ln=d.getUint16(f.off+26,true),lx=d.getUint16(f.off+28,true);const data=new Uint8Array(buf,f.off+30+ln+lx,f.cs);
+    if(f.meth===0)return new TextDecoder().decode(data);
+    if(f.meth!==8||typeof DecompressionStream==='undefined')throw new Error('Этот браузер не умеет открывать .mxl. Скачайте MIDI');
+    const st=new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));return await new Response(st).text()};
+  let root=null;const cont=await read('META-INF/container.xml');if(cont){const m=cont.match(/full-path="([^"]+)"/);if(m)root=m[1]}
+  if(!root||!files[root])root=Object.keys(files).find(x=>!x.startsWith('META-INF')&&/\.(xml|musicxml)$/i.test(x));
+  if(!root)throw new Error('В архиве нет нот MusicXML');return await read(root);
 }
 
 /* ---------- built-in library ---------- */
@@ -891,8 +907,11 @@ function showPrev(r,err){const p=$('#fPrev');if(err){p.className='prev err';p.te
 function previewText(){const r=parseText($('#fText').value);if(!r.notes.length){pending=null;showPrev(null,'Нот пока нет. Пример: П: C4 D4 E4/2');return}pending={notes:tidy(r.notes,4),bpb:4};showPrev(r)}
 $('#fText').oninput=previewText;
 $('#fFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;
-  try{let r;if(/\.mxl$/i.test(f.name))throw new Error('Это сжатый .mxl. Сохраните пьесу в MuseScore как несжатый .musicxml');
-    if(/\.(mid|midi)$/i.test(f.name))r=parseMidiFile(await f.arrayBuffer());else r=parseMusicXML(await f.text());
+  try{let r;const buf=await f.arrayBuffer();const u8=new Uint8Array(buf.slice(0,4));
+    if(u8[0]===0x4D&&u8[1]===0x54&&u8[2]===0x68&&u8[3]===0x64)r=parseMidiFile(buf);
+    else if(u8[0]===0x50&&u8[1]===0x4B)r=parseMusicXML(await unzipMxl(buf));
+    else if(/\.(mid|midi)$/i.test(f.name))r=parseMidiFile(buf);
+    else r=parseMusicXML(new TextDecoder().decode(buf));
     pending={notes:tidy(r.notes,r.bpb||4),bpb:r.bpb||4};if(r.bpm)$('#fBpm').value=Math.min(220,Math.max(30,r.bpm));
     if(!$('#fTitle').value)$('#fTitle').value=f.name.replace(/\.[^.]+$/,'').replace(/[_-]+/g,' ');showPrev(r)}
   catch(err){pending=null;showPrev(null,err.message||'Не получилось прочитать файл')}};
